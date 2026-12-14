@@ -1,10 +1,13 @@
 /* ============================================================================
-   ads.js — Light Sun Library ad slots  (v5)
+   ads.js — Light Sun Library ad slots  (v6 - book-open ad)
    ----------------------------------------------------------------------------
    - Jis screen par ".ad-box" (— ADVERTISEMENT —) box hai, ad USKE ANDAR bhi
      aata hai, AUR screen ke sabse neeche bhi.
    - Jis screen par wo box nahi hai, wahan ad sirf neeche aata hai.
-   - Reader ke andar (book pages par) ads NAHI aate.
+   - NAYA: Jab koi BOOK khulta hai (reader "show" hota hai) tab EK ad dikhta hai.
+     Page palatne par (Prev/Next) koi naya ad NAHI aata.
+   - Reader band hone par ad reset hota hai, taaki agli book khulne par phir ek
+     baar dikhe.
    - Adsterra code document.write use karta hai, isliye wo ek iframe ke andar
      chalta hai (warna poora app blank ho sakta tha).
 
@@ -152,9 +155,62 @@
     addBottomSlot(sc);
   }
 
+  /* ------------------------------------------------------------------
+     NAYA: BOOK OPEN ad
+     Jab reader khulta hai (uska class me "show" aata hai) tab EK ad
+     dikhta hai. Page palatne par class nahi badalta, isliye ad dobara
+     nahi aata. Reader band hone par ad reset hota hai.
+     ------------------------------------------------------------------ */
+  function showBookOpenAd() {
+    var shell = document.querySelector("#reader .reader-shell");
+    if (!shell) return;
+
+    var box = shell.querySelector(".reader-ad");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "reader-ad";
+      box.style.cssText =
+        "display:flex;align-items:center;justify-content:center;" +
+        "min-height:" + CONFIG.adHeight + "px;overflow:hidden;margin:6px 0;";
+      var bottom = shell.querySelector(".reader-bottom");
+      if (bottom) shell.insertBefore(box, bottom); else shell.appendChild(box);
+    }
+    if (box.getAttribute(FILLED) === "1") return;   // sirf ek baar
+    var content = buildAdContent();
+    if (!content) return;
+    box.setAttribute(FILLED, "1");
+    box.innerHTML = "";
+    box.appendChild(content);
+  }
+
+  function resetBookOpenAd() {
+    var box = document.querySelector("#reader .reader-ad");
+    if (!box) return;
+    box.removeAttribute(FILLED);
+    box.innerHTML = "";
+  }
+
+  function watchReader() {
+    var r = document.getElementById("reader");
+    if (!r || r.__lslAdWatch) return;
+    r.__lslAdWatch = true;
+    var wasOpen = r.classList.contains("show");
+    new MutationObserver(function () {
+      var open = r.classList.contains("show");
+      if (open && !wasOpen) {
+        setTimeout(showBookOpenAd, 250);   // book khula
+      } else if (!open && wasOpen) {
+        resetBookOpenAd();                 // book band -> agla ad ready
+      }
+      wasOpen = open;
+    }).observe(r, { attributes: true, attributeFilter: ["class"] });
+    if (wasOpen) setTimeout(showBookOpenAd, 250);
+  }
+
   function boot() {
     loadAdsense();
     ensureSlot();
+    watchReader();
 
     /* turant + har screen badalne par */
     var target = document.getElementById("screens") || document.body;
