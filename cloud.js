@@ -1,4 +1,4 @@
-/* cloud.js — Light Sun Library: CLOUD (sab log apni book daal sakein)  (v4 - duplicate fix) */
+/* cloud.js — Light Sun Library: CLOUD (sab log apni book daal sakein)  (v6 - delete + thumbnail sync) */
 (function () {
   "use strict";
 
@@ -55,16 +55,23 @@
     };
   }
 
-  /* FIX 2: padhte waqt bhi duplicate hatao (title+owner+pages+type same = ek hi book) */
+  /* FIX 2: padhte waqt duplicate hatao — title + pages + type se (author se farak nahi) */
+  function dupKey(x) {
+    return String(x.title || "").toLowerCase().replace(/\s+/g, " ").trim() +
+           "|" + (x.pageCount || 0) + "|" + (x.fileType || "");
+  }
+
   function inject(items) {
     if (typeof state === "undefined" || !state.items) return 0;
     state.items = state.items.filter(function (i) { return !i.cloud; });
     CLOUD = {};
     var added = 0;
     var seen = {};
+    /* jo pehle se list me hain (library.json / local) unki key yaad rakho */
+    state.items.forEach(function (x) { seen[dupKey(x)] = true; });
     items.forEach(function (it) {
       if (!it.fileUrl) return;
-      var key = (it.title || "") + "|" + (it.owner || "") + "|" + (it.pageCount || 0) + "|" + (it.fileType || "");
+      var key = dupKey(it);
       if (seen[key]) return;                       // duplicate skip
       seen[key] = true;
       if (state.items.some(function (x) { return x.id === it.id; })) return;
@@ -121,11 +128,51 @@
     var orig = window.finalisePublish;
     var patched = function (data) {
       var p = orig.apply(this, arguments);
-      Promise.resolve(p).then(function () { setTimeout(function () { uploadNewest(data); }, 500); });
+      Promise.resolve(p).then(function () {
+        syncEditToCloud(data);
+        setTimeout(function () { uploadNewest(data); }, 500);
+      });
       return p;
     };
     patched.__lslCloud = true;
     window.finalisePublish = patched;
+  }
+
+  function isCloudId(id) { return typeof id === "string" && id.indexOf("cl_") === 0; }
+  function cloudDocId(id) { return id.slice(3); }
+
+  /* DELETE ko Firestore me bhi le jao (warna list dobara aa jati hai) */
+  function patchDelete() {
+    if (typeof window.delFile !== "function" || window.delFile.__lslCloud) return;
+    var orig = window.delFile;
+    var patched = function (id) {
+      if (ready && db && isCloudId(id)) {
+        db.collection(COLLECTION).doc(cloudDocId(id)).delete().catch(function () {});
+      }
+      return orig.apply(this, arguments);
+    };
+    patched.__lslCloud = true;
+    window.delFile = patched;
+  }
+
+  /* EDIT (title / thumbnail / video / pages) ko Firestore me bhi update karo */
+  function syncEditToCloud(data) {
+    if (!ready || !db) return;
+    var editingId = null, thumb = null, pages = null, ftype = null;
+    try { if (typeof pubState !== "undefined" && pubState) { editingId = pubState.editingId; thumb = pubState.thumb; pages = pubState.pageCount; ftype = pubState.fileType; } } catch (e) {}
+    if (!editingId || !isCloudId(editingId)) return;
+
+    var upd = {};
+    if (data) {
+      if (data.title != null) upd.title = data.title;
+      if (data.type != null) upd.type = data.type;
+      upd.video = data.video || null;
+    }
+    if (thumb) upd.cover = thumb;
+    if (pages != null) { upd.pages = pages; if (ftype) upd.fileType = ftype; }
+    if (!Object.keys(upd).length) return;
+
+    db.collection(COLLECTION).doc(cloudDocId(editingId)).update(upd).catch(function () {});
   }
 
   function newDocId() {
@@ -198,6 +245,7 @@
     if (!CLOUDINARY_CLOUD || !CLOUDINARY_PRESET) return;
     patchGetFile();
     patchPublish();
+    patchDelete();
 
     Promise.all([
       loadScript(SDK + "firebase-app-compat.js"),
