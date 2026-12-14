@@ -1,4 +1,4 @@
-/* cloud.js — Light Sun Library: CLOUD (sab log apni book daal sakein)  (v6 - delete + thumbnail sync) */
+/* cloud.js — Light Sun Library: CLOUD (sab log apni book daal sakein)  (v7 - thumbnail upload + error dikhega) */
 (function () {
   "use strict";
 
@@ -138,6 +138,19 @@
     window.finalisePublish = patched;
   }
 
+  /* thumbnail (data URL) ko Cloudinary par upload karke URL do */
+  function uploadThumb(dataUrl) {
+    if (!dataUrl || dataUrl.indexOf("data:") !== 0) return Promise.resolve(dataUrl || null);
+    return fetch(dataUrl).then(function (r) { return r.blob(); }).then(function (blob) {
+      var fd = new FormData();
+      fd.append("file", blob, "cover_" + Date.now() + ".jpg");
+      fd.append("upload_preset", CLOUDINARY_PRESET);
+      return fetch(CLOUDINARY_URL, { method: "POST", body: fd });
+    }).then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (j) { return (j && j.secure_url) ? j.secure_url : null; })
+      .catch(function () { return null; });
+  }
+
   function isCloudId(id) { return typeof id === "string" && id.indexOf("cl_") === 0; }
   function cloudDocId(id) { return id.slice(3); }
 
@@ -147,7 +160,11 @@
     var orig = window.delFile;
     var patched = function (id) {
       if (ready && db && isCloudId(id)) {
-        db.collection(COLLECTION).doc(cloudDocId(id)).delete().catch(function () {});
+        db.collection(COLLECTION).doc(cloudDocId(id)).delete().then(function () {
+          toast("Cloud se delete ho gaya \u2705");
+        }).catch(function (e) {
+          toast("Delete fail: " + (e && e.message ? e.message : "permission?"));
+        });
       }
       return orig.apply(this, arguments);
     };
@@ -172,7 +189,17 @@
     if (pages != null) { upd.pages = pages; if (ftype) upd.fileType = ftype; }
     if (!Object.keys(upd).length) return;
 
-    db.collection(COLLECTION).doc(cloudDocId(editingId)).update(upd).catch(function () {});
+    var docRef = db.collection(COLLECTION).doc(cloudDocId(editingId));
+    var p = (upd.cover && String(upd.cover).indexOf("data:") === 0)
+      ? uploadThumb(upd.cover).then(function (u) { if (u) upd.cover = u; else delete upd.cover; return docRef.update(upd); })
+      : docRef.update(upd);
+
+    p.then(function () {
+      toast("Thumbnail/details cloud par save ho gaye \u2705");
+      setTimeout(function () { fetchList(); }, 300);
+    }).catch(function (e) {
+      toast("Cloud save fail: " + (e && e.message ? e.message : "permission?"));
+    });
   }
 
   function newDocId() {
@@ -214,16 +241,18 @@
             var msg = (j && j.error && j.error.message) ? j.error.message : "upload fail";
             throw new Error(msg);
           }
-          return db.collection(COLLECTION).doc(docIdFor(it)).set({   // FIX 3: fixed id
-            title: it.title || "Untitled",
-            type: it.type || "book",
-            fileType: it.fileType || "pdf",
-            pages: it.pageCount || 0,
-            video: it.video || null,
-            cover: it.thumb || null,
-            author: it.owner || null,
-            url: j.secure_url,
-            createdAt: Date.now()
+          return uploadThumb(it.thumb).then(function (coverUrl) {
+            return db.collection(COLLECTION).doc(docIdFor(it)).set({   // FIX 3: fixed id
+              title: it.title || "Untitled",
+              type: it.type || "book",
+              fileType: it.fileType || "pdf",
+              pages: it.pageCount || 0,
+              video: it.video || null,
+              cover: coverUrl || null,
+              author: it.owner || null,
+              url: j.secure_url,
+              createdAt: Date.now()
+            });
           });
         })
         .then(function () {
