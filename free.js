@@ -1,4 +1,4 @@
-/* free.js — Light Sun Library  (v8 - gate sirf book open par)
+/* free.js — Light Sun Library  (v9 - gate reader khulne par)
    ----------------------------------------------------------------------------
    1) PAYMENT / VIP HATAO -> SAB FREE
    2) PUBLISH FORM SE "PRICE (Rs)" FIELD HATAO + sab price 0 (permanent)
@@ -18,11 +18,11 @@
 
   var CONFIG = {
     vastUrl: "https://www.videosprofitnetwork.com/watch.xml?key=628df5f23242ea44f505d66d46d45c08",
-    vastTimeoutMs: 9000,     // video shuru na ho to itne ms me fallback
+    vastTimeoutMs: 5000,     // video shuru na ho to itne ms me fallback
 
     /* video ad kitna bada ho (px me). Chhota/bada karna ho to ye number badlo */
     videoMaxWidth: 420,
-    fallbackSeconds: 30,     // fallback banner kitne second
+    fallbackSeconds: 10,     // fallback banner kitne second
 
     adWidth: 320,
     adHeight: 50,
@@ -280,19 +280,35 @@
   }
 
   /* openReader wrap: pehle ad, phir reader */
-  safe(function () {
-    if (typeof window.openReader !== "function") return;
-    var origOpenReader = window.openReader;
-    window.openReader = function (itemId, startPage) {
-      /* ad SIRF book kholne par. Reader pehle se khula hai (page palatna /
-         page row tap) to seedha khol do, ad nahi. */
-      var rd = document.getElementById("reader");
-      var alreadyOpen = rd && rd.classList.contains("show");
-      if (alreadyOpen) { return origOpenReader.apply(this, arguments); }
-      showGate(function () { origOpenReader(itemId, startPage); });
-      return undefined;
-    };
-  });
+  /* Gate ab reader KHULNE ke baad aata hai (book open), detail page par nahi.
+     Page palatne par reader ka class nahi badalta, isliye dobara ad nahi. */
+  var gateShownForOpen = false;
+  function watchReaderForGate() {
+    var r = document.getElementById("reader");
+    if (!r || r.__lslGateWatch) return;
+    r.__lslGateWatch = true;
+    var wasOpen = r.classList.contains("show");
+    new MutationObserver(function () {
+      var open = r.classList.contains("show");
+      if (open && !wasOpen) {
+        gateShownForOpen = false;
+        setTimeout(function () {
+          if (gateShownForOpen) return;
+          gateShownForOpen = true;
+          showGate(function () {});
+        }, 400);
+      } else if (!open && wasOpen) {
+        gateShownForOpen = false;
+      }
+      wasOpen = open;
+    }).observe(r, { attributes: true, attributeFilter: ["class"] });
+  }
+  safe(watchReaderForGate);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () { setTimeout(watchReaderForGate, 800); });
+  } else {
+    setTimeout(watchReaderForGate, 800);
+  }
 
   safe(function () {
     if (typeof state === "undefined") return;
