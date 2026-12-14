@@ -1,4 +1,4 @@
-/* free.js — Light Sun Library  (v7)
+/* free.js — Light Sun Library  (v8 - gate sirf book open par)
    ----------------------------------------------------------------------------
    1) PAYMENT / VIP HATAO -> SAB FREE
    2) PUBLISH FORM SE "PRICE (Rs)" FIELD HATAO + sab price 0 (permanent)
@@ -284,6 +284,11 @@
     if (typeof window.openReader !== "function") return;
     var origOpenReader = window.openReader;
     window.openReader = function (itemId, startPage) {
+      /* ad SIRF book kholne par. Reader pehle se khula hai (page palatna /
+         page row tap) to seedha khol do, ad nahi. */
+      var rd = document.getElementById("reader");
+      var alreadyOpen = rd && rd.classList.contains("show");
+      if (alreadyOpen) { return origOpenReader.apply(this, arguments); }
       showGate(function () { origOpenReader(itemId, startPage); });
       return undefined;
     };
