@@ -1,4 +1,4 @@
-/* cloud.js — Light Sun Library: CLOUD (sab log apni book daal sakein)  (v3) */
+/* cloud.js — Light Sun Library: CLOUD (sab log apni book daal sakein)  (v4 - duplicate fix) */
 (function () {
   "use strict";
 
@@ -21,6 +21,7 @@
 
   var ready = false, db = null, auth = null;
   var CLOUD = {};
+  var uploading = false;          // FIX 1: ek saath sirf ek upload
 
   function toast(msg) {
     try { if (typeof window.toast === "function") window.toast(msg); } catch (e) {}
@@ -54,13 +55,18 @@
     };
   }
 
+  /* FIX 2: padhte waqt bhi duplicate hatao (title+owner+pages+type same = ek hi book) */
   function inject(items) {
     if (typeof state === "undefined" || !state.items) return 0;
     state.items = state.items.filter(function (i) { return !i.cloud; });
     CLOUD = {};
     var added = 0;
+    var seen = {};
     items.forEach(function (it) {
       if (!it.fileUrl) return;
+      var key = (it.title || "") + "|" + (it.owner || "") + "|" + (it.pageCount || 0) + "|" + (it.fileType || "");
+      if (seen[key]) return;                       // duplicate skip
+      seen[key] = true;
       if (state.items.some(function (x) { return x.id === it.id; })) return;
       CLOUD[it.id] = it;
       state.items.push(it);
@@ -126,16 +132,27 @@
     return "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
 
+  /* FIX 3: har book ka ek pakka (deterministic) doc ID => dobara upload = overwrite */
+  function docIdFor(it) {
+    var s = (it.owner || "") + "|" + (it.title || "") + "|" + (it.pageCount || 0) + "|" + (it.fileType || "pdf");
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; }
+    return "b_" + (h >>> 0).toString(36);
+  }
+
   function uploadNewest(data) {
-    if (!ready || !db) return;
-    var mine = (state.items || []).filter(function (i) { return i.mine && !i.cloud; });
+    if (!ready || !db || uploading) return;              // FIX 1: lock
+    var mine = (state.items || []).filter(function (i) { return i.mine && !i.cloud && !i._uploading; });
     if (!mine.length) return;
     var it = mine[0];
     if (!it || !it.id) return;
 
+    uploading = true;            // lock on
+    it._uploading = true;        // mark immediately so it is not picked again
+
     getFile(it.id).then(function (blob) {
-      if (!blob) return;
-      if (blob.size > MAX_MB * 1024 * 1024) { toast("File bahut badi hai (" + MAX_MB + " MB se kam rakho)"); return; }
+      if (!blob) throw new Error("file nahi mili");
+      if (blob.size > MAX_MB * 1024 * 1024) throw new Error("File bahut badi hai (" + MAX_MB + " MB se kam rakho)");
       toast("Cloud par upload ho rahi hai\u2026");
 
       var fname = it.id + (it.fileType === "cbz" ? "_comic.cbz" : "_book.pdf");
@@ -150,7 +167,7 @@
             var msg = (j && j.error && j.error.message) ? j.error.message : "upload fail";
             throw new Error(msg);
           }
-          return db.collection(COLLECTION).doc(newDocId()).set({
+          return db.collection(COLLECTION).doc(docIdFor(it)).set({   // FIX 3: fixed id
             title: it.title || "Untitled",
             type: it.type || "book",
             fileType: it.fileType || "pdf",
@@ -164,11 +181,15 @@
         })
         .then(function () {
           it.cloud = true;
+          it._uploading = false;
           toast("Cloud par pahunch gayi \u2014 ab sab log padh sakte hain! \u2705");
           return fetchList();
         });
     }).catch(function (e) {
+      it._uploading = false;
       toast("Cloud upload nahi hua \u2014 " + (e && e.message ? e.message : "internet check karo"));
+    }).then(function () {
+      uploading = false;         // lock off (success ho ya fail)
     });
   }
 
